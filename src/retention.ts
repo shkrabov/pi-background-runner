@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, readdir, rename, rm } from 'node:fs/promises';
+import fs, { lstat, mkdir, readFile, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { ProcessConfig } from './config.ts';
 import { RETIRED_REASONS } from './outbox.ts';
@@ -13,13 +13,35 @@ async function bytes(dir: string): Promise<number> {
   let total = 0;
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const file = path.join(dir, entry.name);
-    if (entry.isDirectory()) total += await bytes(file);
-    else total += (await lstat(file)).size; // Never follow symlinks.
+    try {
+      if (entry.isDirectory()) total += await bytes(file);
+      else total += (await lstat(file)).size; // Never follow symlinks.
+    } catch (error) {
+      // Atomic metadata replacement and concurrent expiry can remove a name.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
   }
   return total;
 }
 interface Candidate { dir: string; ended: number; size: number; related: string[] }
-/** One daily sweep, not a hot-path operation. A crash-stale lock fails closed. */
+// Leave room for metadata and delivery evidence. This is a soft threshold,
+// not a reservation: another runtime can write while the scan is in flight.
+const FREE_RESERVE = 16 * 1024 * 1024;
+async function available(root: string): Promise<number> {
+  const stat = await fs.statfs(root);
+  return stat.bavail * stat.bsize;
+}
+
+export async function storagePressure(root: string, config: ProcessConfig): Promise<string | undefined> {
+  const usage = await bytes(root);
+  const free = await available(root);
+  if (usage < config.maxStorageBytes && free > FREE_RESERVE) return;
+  await retainJobs(root, config);
+  if (await available(root) <= FREE_RESERVE) return 'low free disk space';
+  if (await bytes(root) >= config.maxStorageBytes) return 'shared process storage budget reached';
+}
+
+/** Scheduled or pressure-triggered sweep. A crash-stale lock fails closed. */
 export async function retainJobs(root: string, config: ProcessConfig, now = Date.now()): Promise<{ deleted: number; warning?: string }> {
   await mkdir(root, { recursive: true, mode: 0o700 });
   const lock = path.join(root, '.retention-lock');
@@ -27,6 +49,7 @@ export async function retainJobs(root: string, config: ProcessConfig, now = Date
   catch (e) { if ((e as NodeJS.ErrnoException).code === 'EEXIST') return { deleted: 0, warning: 'Retention busy or stale .retention-lock; no deletion performed.' }; throw e; }
   try {
     let total = await bytes(root);
+    let free = await available(root);
     const candidates: Candidate[] = [];
     for (const session of await directories(root)) for (const runtime of await directories(session)) {
       if (path.basename(runtime) === 'index') continue;
@@ -81,13 +104,14 @@ export async function retainJobs(root: string, config: ProcessConfig, now = Date
     }
     let deleted = 0;
     for (const candidate of candidates.sort((a, b) => a.ended - b.ended)) {
-      if (!candidate.dir.endsWith('.expired') && now - candidate.ended <= config.retentionDays * 86400000 && total <= config.maxStorageBytes) continue;
+      if (!candidate.dir.endsWith('.expired') && now - candidate.ended <= config.retentionDays * 86400000 && total < config.maxStorageBytes && free > FREE_RESERVE) continue;
       // Rename is the expiry point: inspect now returns not_found, never dead log links.
       const expired = candidate.dir.endsWith('.expired') ? candidate.dir : candidate.dir + '.expired';
       if (expired !== candidate.dir) await rename(candidate.dir, expired);
       for (const file of candidate.related) await rm(file, { force: true });
       await rm(expired, { recursive: true, force: true });
       total -= candidate.size; deleted++;
+      if (free <= FREE_RESERVE) free = await available(root);
     }
     return { deleted, ...(total > config.maxStorageBytes ? { warning: 'Process storage soft limit exceeded; protected jobs or delivery evidence retained.' } : {}) };
   } finally { await rm(lock, { recursive: true, force: true }); }

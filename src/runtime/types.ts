@@ -26,6 +26,7 @@ export interface JobRecord {
   logs: { stdout: string; stderr: string };
   capture: {
     transport: 'pipe'; status: CaptureStatus;
+    paused?: string;
     bytes: { stdout: number; stderr: number };
     discarded: { stdout: number; stderr: number };
     diagnostics: Array<{ stream: string; code: string; atOffset: number; at: number }>;
@@ -56,6 +57,9 @@ export interface ProcessManager {
 }
 export interface ManagerOptions {
   maxRunning?: number;
+  verifyLaunch?: () => void;
+  storagePressure?: () => Promise<string | undefined>;
+  onStorageChange?: (record: JobRecord, reason?: string) => void;
   sessionId: string;
   runtimeId: string;
   /** Private runtime directory, parent creates lazily. */

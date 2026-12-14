@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, truncate, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createHostFixture, call, eventually, textParts } from './fixture.mjs';
@@ -83,6 +83,59 @@ test('SDK: disabling Bash preserves control of existing jobs', async t=>{
   assert.equal(attempt.result().details.error.code,'bash_unavailable');
   const stop=await invoke(h,'process_stop',{id:a.job.id});
   assert.equal(stop.details.job.cleanupStatus,'complete');
+});
+
+test('SDK: shared storage pressure pauses logs, not matching; recovery never requests a turn', {timeout:30000}, async t=>{
+  const root=process.env.PI_CODING_AGENT_DIR;
+  const config=path.join(root,'processes-local.json');
+  const other=path.join(root,'process-jobs','sibling-session','runtime','live');
+  const load=path.join(other,'stdout.log');
+  await writeFile(config,JSON.stringify({maxStorageBytes:32*1024*1024}));
+  t.after(async()=>{ await rm(config,{force:true}); await rm(other,{recursive:true,force:true}); });
+  const h=await fixture(t);
+  const marker=path.join(h.cwd,'emit-match'),finish=path.join(h.cwd,'finish');
+  const start=await invoke(h,'process_start',{
+    command:`echo before; while [ ! -f ${q(marker)} ]; do echo tick; sleep .1; done; echo MATCH; while [ ! -f ${q(finish)} ]; do echo lost >&2; sleep .1; done; echo after`,
+    patterns:['MATCH'],wake_on:[],deadline_ms:22000
+  });
+  const {id,stdoutPath,stderrPath}=start.details.job;
+  const storage=()=>h.sends.filter(s=>s.message.customType==='pi-processes-storage');
+  const calls=h.provider.requests.length;
+  await mkdir(other,{recursive:true});
+  await writeFile(load,'');
+  await truncate(load,64*1024*1024);
+  await eventually(()=>storage().length===1,{timeoutMs:8000,description:'storage pause'});
+  assert.match(storage()[0].message.content,/paused.*budget.*discarded.*Free disk/);
+  assert.equal(h.provider.requests.length,calls);
+  await writeFile(marker,'go');
+  const match=await invoke(h,'process_wait',{ids:[id],wait_ms:2500});
+  assert.equal(match.details.wait.outcome,'pattern');
+  assert.equal(match.details.jobs[0].state,'running');
+  assert.match(match.details.jobs[0].logPause,/budget/);
+  await delay(350);
+  assert.equal(storage().length,1);
+  const during=await invoke(h,'process_inspect',{id,tail_lines:2});
+  assert.match(textParts(during),/LOG GAP.*paused/);
+  const beforeResume=h.provider.requests.length;
+  await rm(load);
+  await eventually(()=>storage().length===2,{timeoutMs:8000,description:'storage recovery'});
+  assert.match(storage()[1].message.content,/resumed.*incomplete/);
+  assert.equal(h.provider.requests.length,beforeResume);
+  await writeFile(finish,'go');
+  const ended=await invoke(h,'process_wait',{ids:[id],until:'terminal',wait_ms:3000});
+  assert.equal(ended.details.jobs[0].state,'succeeded');
+  assert.equal(ended.details.jobs[0].captureStatus,'incomplete');
+  assert.match(textParts(ended),/LOG GAP/);
+  const result=await invoke(h,'process_inspect',{id,tail_lines:5});
+  assert.match(textParts(result),/LOG GAP/);
+  assert.equal(result.details.job.logPause,undefined);
+  assert(result.details.job.logBytesLost>0);
+  assert.match(await readFile(stdoutPath,'utf8'),/^before[\s\S]*after/);
+  assert.doesNotMatch(await readFile(stdoutPath,'utf8'),/MATCH/);
+  assert.equal(storage().length,2);
+  assert(storage().every(s=>s.options.triggerTurn===false));
+  assert.equal(notices(h).length,0);
+  assert(!(await readFile(stderrPath,'utf8')).includes('MATCH'));
 });
 
 test('SDK: unwatch from codemode keeps process alive, mutes pending and future events', {timeout:20000}, async t=>{

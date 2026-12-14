@@ -105,6 +105,9 @@ interface InternalJob {
 }
 
 interface NormalizedOptions {
+  verifyLaunch?: ManagerOptions['verifyLaunch'];
+  storagePressure?: ManagerOptions['storagePressure'];
+  onStorageChange?: ManagerOptions['onStorageChange'];
   sessionId: string;
   runtimeId: string;
   runtimeDir: string;
@@ -148,6 +151,9 @@ function normalizeOptions(options: ManagerOptions): NormalizedOptions {
   const maxRunning = positiveInt(options.maxRunning, 'maxRunning', MAX_LIVE_JOBS);
   if (maxRunning > 1024) throw invalidOptions('maxRunning', 'must be <= 1024');
   return {
+    verifyLaunch: options.verifyLaunch,
+    storagePressure: options.storagePressure,
+    onStorageChange: options.onStorageChange,
     sessionId: requireSegment(options.sessionId, 'sessionId'),
     runtimeId: requireSegment(options.runtimeId, 'runtimeId'),
     runtimeDir: options.runtimeDir,
@@ -191,6 +197,41 @@ class RuntimeManager implements ProcessManager {
 
   constructor(options: ManagerOptions) {
     this.options = normalizeOptions(options);
+  }
+
+  private storageTimer?: NodeJS.Timeout;
+  private checking?: Promise<void>;
+  private pressure?: string;
+  private checkedAt = 0;
+  private written = 0;
+
+  private checkStorage(): Promise<void> {
+    if (this.checking) return this.checking;
+    const check = this.options.storagePressure;
+    if (!check || this.shuttingDown) return Promise.resolve();
+    this.checkedAt = Date.now();
+    this.written = 0;
+    this.checking = check().catch(() => 'cannot verify free space or shared storage usage').then(reason => {
+      this.pressure = reason;
+      for (const job of this.records.values()) {
+        if (!job.terminal) job.capture.setPressure(reason);
+      }
+    }).finally(() => { this.checking = undefined; });
+    return this.checking;
+  }
+
+  private monitorStorage(): void {
+    if (!this.options.storagePressure || this.storageTimer || this.shuttingDown) return;
+    this.storageTimer = setInterval(() => {
+      if (![...this.records.values()].some(job => !job.terminal)) {
+        clearInterval(this.storageTimer);
+        this.storageTimer = undefined;
+      } else if (this.written || this.pressure ||
+          [...this.records.values()].some(job => !job.terminal && job.record.capture.paused)) {
+        void this.checkStorage();
+      }
+    }, 2000);
+    this.storageTimer.unref();
   }
 
   private watchdogEntries(): WatchdogEntry[] {
@@ -334,6 +375,10 @@ class RuntimeManager implements ProcessManager {
   }
 
   private onChunk(job: InternalJob, stream: Stream, chunk: Buffer): void {
+    if (this.options.storagePressure) {
+      this.written += chunk.length;
+      if (this.written >= 8 * 1024 * 1024 && Date.now() - this.checkedAt >= 250) void this.checkStorage();
+    }
     if (!job.matcher) return;
     let reports: MatchReport[];
     try {
@@ -447,6 +492,12 @@ class RuntimeManager implements ProcessManager {
     if (validatedHooks.signal?.aborted) {
       throw new RuntimeError('aborted', 'start aborted before launch');
     }
+    if (this.options.storagePressure && (this.checking || Date.now() - this.checkedAt >= 1000)) {
+      await this.checkStorage();
+      if (this.shuttingDown) throw new RuntimeError('shutting_down', 'the process runtime is shutting down');
+      if (validatedHooks.signal?.aborted) throw new RuntimeError('aborted', 'start aborted before launch');
+    }
+    this.options.verifyLaunch?.();
     this.assertCapacity();
     if (!scanGroup(0).supported) {
       throw new RuntimeError('procfs_unavailable',
@@ -460,6 +511,11 @@ class RuntimeManager implements ProcessManager {
     const capture = new PipeCapture({
       paths: { stdout: paths.stdout, stderr: paths.stderr },
       onDiagnostic: (diagnostic) => this.onCaptureDiagnostic(job, diagnostic),
+      onStorageChange: this.options.storagePressure ? reason => {
+        job.record.capture = job.capture.health();
+        if (job.accepted) this.persistMeta(job);
+        this.safeCall(job, () => this.options.onStorageChange?.(cloneRecord(job.record), reason));
+      } : undefined,
     });
     try {
       capture.open();
@@ -592,6 +648,8 @@ class RuntimeManager implements ProcessManager {
         code: (err as NodeJS.ErrnoException).code ?? 'process_error',
       });
     });
+    capture.setPressure(this.pressure);
+    this.monitorStorage();
     capture.attach(child);
     this.attachJobStreams(job);
 
@@ -877,6 +935,7 @@ class RuntimeManager implements ProcessManager {
     if (this.shutdownPromise) return this.shutdownPromise;
     this.shuttingDown = true;
     this.callbacksClosed = true;
+    clearInterval(this.storageTimer);
     this.shutdownPromise = this.runShutdown();
     return this.shutdownPromise;
   }

@@ -21,7 +21,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { loadConfig, type ProcessConfig } from "./config.ts";
 import { readPreview } from "./runtime/files.ts";
-import { retainJobs } from "./retention.ts";
+import { retainJobs, storagePressure } from "./retention.ts";
 import { open, readFile, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -1202,6 +1202,23 @@ class ProcessHostImpl implements ProcessHost {
         runtimeId: session.runtimeId,
         runtimeDir: session.runtimeDir,
         maxRunning: this.getConfig().maxRunning,
+        verifyLaunch: () => this.requireBuiltinBash(session),
+        storagePressure: () => storagePressure(path.join(this.options.stateRoot, "process-jobs"), this.getConfig()),
+        onStorageChange: (record, reason) => {
+          if (session.disposed) return;
+          session.records.set(record.id, record);
+          const content = reason
+            ? `Job ${record.id}: log writing paused (${reason}). Process and pattern monitoring continue. New stdout/stderr bytes are discarded, not buffered. Free disk space or reduce process archive usage; writing resumes automatically when space is available. Lost bytes cannot be recovered.`
+            : `Job ${record.id}: log writing resumed. Earlier output was lost; logs remain incomplete.`;
+          // Visible to the user and in the next model context, never a new turn.
+          try {
+            this.options.pi.sendMessage({ customType: "pi-processes-storage", content, display: true },
+              { triggerTurn: false, deliverAs: "followUp" });
+          } catch (error) {
+            this.warn(session, content);
+            this.report(error);
+          }
+        },
       });
       if (session.disposed) {
         void Promise.resolve(manager.shutdown()).catch((error) => this.report(error));
@@ -1515,6 +1532,8 @@ class ProcessHostImpl implements ProcessHost {
       stdoutPath,
       stderrPath,
       jobDir,
+      ...(record.capture?.paused && record.endedAt === null ? { logPause: record.capture.paused } : {}),
+      logBytesLost: (record.capture?.discarded?.stdout ?? 0) + (record.capture?.discarded?.stderr ?? 0),
       captureStatus: record.capture?.status ?? "unknown",
       captureBytes: {
         stdout: Number.isFinite(record.capture?.bytes?.stdout) ? record.capture.bytes.stdout : 0,

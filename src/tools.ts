@@ -181,6 +181,8 @@ const JobViewSchema = Type.Object(
     stdoutPath: Type.String(),
     stderrPath: Type.String(),
     jobDir: Type.String(),
+    logPause: Type.Optional(Type.String()),
+    logBytesLost: Type.Optional(Type.Integer()),
     captureStatus: CaptureStatusSchema,
     captureBytes: Type.Object({
       stdout: Type.Integer(),
@@ -542,7 +544,9 @@ function terminalLine(job: JobView): string {
 }
 
 function cleanupLine(job: JobView): string {
-  return `cleanup=${job.cleanupStatus} capture=${job.captureStatus}`;
+  const loss = job.logBytesLost ? ` LOG GAP: ${job.logBytesLost} bytes discarded` : "";
+  const pause = job.logPause ? ` (log writing paused: ${job.logPause})` : "";
+  return `cleanup=${job.cleanupStatus} capture=${job.captureStatus}${loss}${pause}`;
 }
 
 function jobDetailLines(job: JobView): string[] {
@@ -618,7 +622,7 @@ export function renderProcessResult(result: ProcessResult): string {
         continue;
       }
       lines.push(
-        `${job.id} state=${job.state} exit=${job.exitCode === null ? "none" : String(job.exitCode)} signal=${job.signal ?? "none"} cleanup=${job.cleanupStatus} stdout=${job.stdoutPath} stderr=${job.stderrPath}${
+        `${job.id} state=${job.state} exit=${job.exitCode === null ? "none" : String(job.exitCode)} signal=${job.signal ?? "none"} ${cleanupLine(job)} stdout=${job.stdoutPath} stderr=${job.stderrPath}${
           job.historical ? " historical=yes" : ""
         }`,
       );
@@ -747,7 +751,7 @@ function processRenderers(action: "start" | "inspect" | "stop" | "wait"): Pick<T
       const lines = jobs.map((job) => {
         const duration = Math.max(0, (job.endedAt ?? Date.now()) - job.startedAt);
         const color = job.state === "succeeded" ? "success" : job.state === "failed" || job.state === "unknown" ? "error" : "accent";
-        const health = job.captureStatus === "incomplete" ? " · capture incomplete" : job.endedAt !== null && !["complete", "not_needed"].includes(job.cleanupStatus) ? ` · cleanup ${job.cleanupStatus}` : job.historical ? " · read-only" : "";
+        const health = job.logPause ? " · log writing paused · incomplete" : job.logBytesLost ? " · log gap · incomplete" : job.captureStatus === "incomplete" ? " · capture incomplete" : job.endedAt !== null && !["complete", "not_needed"].includes(job.cleanupStatus) ? ` · cleanup ${job.cleanupStatus}` : job.historical ? " · read-only" : "";
         return theme.fg(color, `${job.state === "succeeded" ? "✓" : "●"} ${job.state}`) + theme.fg("muted", `  ${job.id}  ${job.exitCode === null ? "" : `exit ${job.exitCode}  `}${(duration / 1000).toFixed(1)}s`) + theme.fg("warning", health);
       });
       if (!jobs.length && !data.error) lines.push(theme.fg("dim", "No background jobs"));

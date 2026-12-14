@@ -26,6 +26,7 @@ const STREAMS: readonly Stream[] = ['stdout', 'stderr'];
 
 export interface PipeCaptureOptions {
   paths: Record<Stream, string>;
+  onStorageChange?: (reason?: string) => void;
   onDiagnostic?: (diagnostic: CaptureDiagnostic) => void;
 }
 
@@ -39,12 +40,17 @@ export class PipeCapture {
   private discarded: Record<Stream, number> = { stdout: 0, stderr: 0 };
   private diagnostics: CaptureDiagnostic[] = [];
   private degraded = false;
+  private pressure?: string;
+  private paused?: string;
+  private retrySpaceError = false;
+  private readonly onStorageChange?: (reason?: string) => void;
   private closed = false;
   private endedPromise: Promise<void> = Promise.resolve();
   private streams: Array<{ stream: NodeJS.ReadableStream; listener: (chunk: Buffer) => void; end: () => void; error: (err: Error) => void }> = [];
 
   constructor(options: PipeCaptureOptions) {
     this.paths = options.paths;
+    this.onStorageChange = options.onStorageChange;
     this.onDiagnostic = options.onDiagnostic ?? (() => {});
   }
 
@@ -100,12 +106,35 @@ export class PipeCapture {
     return this;
   }
 
+  setPressure(reason?: string): void {
+    if (this.closed) return;
+    this.pressure = reason;
+    if (!reason && this.paused && !this.retrySpaceError) this.resume();
+  }
+
+  private skip(stream: Stream, length: number, reason: string): void {
+    this.discarded[stream] += length;
+    if (this.paused) return;
+    this.paused = reason;
+    if (!this.diagnostics.some(d => d.code === 'LOG_GAP')) {
+      this.noteExternalDiagnostic(stream, 'LOG_GAP', this.bytes[stream]);
+    }
+    this.onStorageChange?.(reason);
+  }
+
+  private resume(): void {
+    this.paused = undefined;
+    this.retrySpaceError = false;
+    this.onStorageChange?.();
+  }
+
   private write(stream: Stream, chunk: Buffer): void {
     if (this.closed) return;
     if (this.failed[stream]) {
       this.discarded[stream] += chunk.length;
       return;
     }
+    if (this.pressure) return this.skip(stream, chunk.length, this.pressure);
     const fd = this.fds[stream];
     if (fd === undefined) {
       this.discarded[stream] += chunk.length;
@@ -118,8 +147,14 @@ export class PipeCapture {
         if (n <= 0) throw Object.assign(new Error('short write'), { code: 'SHORT_WRITE' });
         off += n;
         this.bytes[stream] += n;
+        if (this.paused) this.resume();
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code ?? 'EIO';
+        if (this.onStorageChange && (code === 'ENOSPC' || code === 'EDQUOT')) {
+          this.pressure = code;
+          this.retrySpaceError = true;
+          return this.skip(stream, chunk.length - off, code);
+        }
         this.diagnose(stream, code, this.bytes[stream]);
         this.failed[stream] = true;
         this.discarded[stream] += chunk.length - off;
@@ -152,6 +187,7 @@ export class PipeCapture {
     return {
       transport: 'pipe',
       status,
+      ...(this.paused ? { paused: this.paused } : {}),
       bytes: { ...this.bytes },
       discarded: { ...this.discarded },
       diagnostics: this.diagnostics.map((d) => ({ ...d })),

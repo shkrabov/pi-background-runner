@@ -4,7 +4,8 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_CONFIG, loadConfig } from '../src/config.ts';
-import { retainJobs } from '../src/retention.ts';
+import fs from 'node:fs/promises';
+import { retainJobs, storagePressure } from '../src/retention.ts';
 import { FileOutboxStore, eventFileName } from '../src/outbox.ts';
 import { createDeliveryModule } from '../src/delivery.ts';
 import { createHarness, captureHooks } from './runtime-helpers.ts';
@@ -134,6 +135,23 @@ test('retention drops only matching indexes for safely settled jobs', async t =>
   await assert.rejects(readFile(path.join(index,'expired-job.json')), /ENOENT/);
   for (const id of ['foreign-index','running','uncertain','other-runtime']) assert.ok(await readFile(path.join(index,id+'.json')));
   assert.equal((await retainJobs(root,DEFAULT_CONFIG,now)).deleted,0);
+});
+
+test('pressure checks free disk space, evicts clean archives first and respects live data', async t => {
+  const root = await temp(t);
+  const old = await bundle(root,'old',Date.now()-1);
+  const live = await bundle(root,'live',Date.now(),{state:'running'},false);
+  let free = 0;
+  t.mock.method(fs,'statfs',async()=>({bsize:4096,bavail:free}));
+  assert.equal(await storagePressure(root,DEFAULT_CONFIG),'low free disk space');
+  await assert.rejects(readFile(path.join(old,'meta.json')), /ENOENT/);
+  assert.ok(await readFile(path.join(live,'meta.json')));
+  free = 100000;
+  assert.equal(await storagePressure(root,DEFAULT_CONFIG),undefined);
+  const recent = await bundle(root,'recent',Date.now());
+  assert.equal(await storagePressure(root,{...DEFAULT_CONFIG,maxStorageBytes:5000}),undefined);
+  await assert.rejects(readFile(path.join(recent,'meta.json')), /ENOENT/);
+  assert.ok(await readFile(path.join(live,'meta.json')));
 });
 
 test('quota uses oldest eligible first; expiry recovery is idempotent; corrupt delivery fails closed', async (t) => {
