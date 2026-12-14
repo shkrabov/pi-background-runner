@@ -20,6 +20,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { loadConfig, type ProcessConfig } from "./config.ts";
+import { readPreview } from "./runtime/files.ts";
 import { retainJobs } from "./retention.ts";
 import { open, readFile, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
@@ -302,7 +303,7 @@ class SessionRuntime {
   managerLoading: Promise<ProcessManager> | undefined;
   disposed = false;
   readonly notifyModes = new Map<string, NotifyMode>();
-  readonly policies = new Map<string, { wake: WakeAtom[]; repeat: boolean; patterns: boolean }>();
+  readonly policies = new Map<string, { wake: WakeAtom[]; repeat: boolean; patterns: boolean; previewFailure: boolean }>();
   readonly stopping = new Set<string>();
   readonly journal = new Map<string, ProcessEvent[]>();
   readonly matchedPatterns = new Map<string, Set<string>>();
@@ -458,7 +459,7 @@ class ProcessHostImpl implements ProcessHost {
       };
       session.owners.set(id, owner);
       session.notifyModes.set(id, notify);
-      session.policies.set(id, { wake, repeat: normalized.repeat === true, patterns: !!normalized.patterns?.length });
+      session.policies.set(id, { wake, repeat: normalized.repeat === true, patterns: !!normalized.patterns?.length, previewFailure: normalized.tail_lines !== 0 });
       session.jobDirs.set(id, jobDir);
       let record: JobRecord;
       try {
@@ -601,8 +602,10 @@ class ProcessHostImpl implements ProcessHost {
       const chosen = this.limitEvents(events, 32, input.until === "terminal" ? terminal.map((r) => r.id) : satisfiedIds);
       if (chosen.length < events.length) result.warnings = ["Event view is bounded; use process_inspect for each job's recent events."];
       this.addEvents(session, result, call, chosen);
-      const previewJobs = input.tail_lines === undefined ? terminal.filter((r) => failedState(r.state)) : records;
-      const lines = input.tail_lines ?? 20;
+      const previewJobs = input.tail_lines === undefined
+        ? terminal.filter(r => failedState(r.state) && session.policies.get(r.id)?.previewFailure)
+        : records;
+      const lines = input.tail_lines ?? 5;
       const budget = Math.floor((input.tail_lines === undefined ? 4096 : MAX_PREVIEW_BYTES) / Math.max(1, previewJobs.length));
       if (lines && previewJobs.length && session.manager && !session.disposed) {
         const previews: Record<string, ProcessPreview> = {};
@@ -617,10 +620,6 @@ class ProcessHostImpl implements ProcessHost {
             } else {
               const stderr = view(await inspect("stderr"), "stderr");
               if (stderr?.stderr.trim()) previews[id] = stderr;
-              else {
-                const stdout = view(await inspect("stdout"), "stdout");
-                if (stdout?.stdout.trim()) previews[id] = stdout;
-              }
             }
           } catch (error) { this.report(error); }
         }
@@ -656,7 +655,9 @@ class ProcessHostImpl implements ProcessHost {
       const job = jobs.get(event.jobId);
       if (job && event.kind === "terminal") job.terminalEventId = event.id;
     }
-    result.events = chosen.map((event) => {
+    result.events = chosen.map((stored) => {
+      // Historical event rows may contain output from a matched line.
+      const event = stored.kind === "terminal" ? stored : { ...stored, text: "" };
       const evidence = byId.get(event.id);
       if (!evidence || !branch) return event;
       const receipt = branch.receipts.find((r) => r.entryId === evidence.inBranch?.entryId)
@@ -1011,6 +1012,13 @@ class ProcessHostImpl implements ProcessHost {
   private createPort(session: SessionRuntime): DeliveryPort {
     return {
       snapshot: () => this.snapshot(session),
+      failurePreview: event => {
+        if (!event.terminal || !["failed", "timed_out", "unknown"].includes(event.terminal.status) ||
+            !session.policies.get(event.jobId)?.previewFailure) return "";
+        const dir = session.jobDirs.get(event.jobId);
+        if (!dir || event.stderrPath !== path.join(dir, "stderr.log")) return "";
+        return readPreview(event.stderrPath, 5, 768).text;
+      },
       send: (batch) => this.sendBatch(session, batch),
     };
   }
@@ -1684,11 +1692,6 @@ export function toProcessEvent(
     base.pattern = pattern;
     base.stream = event.stream ?? "stdout";
     if (repeat) base.coalesceKey = `${base.stream}:${pattern}`;
-    if (event.excerpt) {
-      const excerpt = truncateUtf8(sanitizeInline(event.excerpt), 1024, "…[truncated]");
-      base.text = `excerpt=${JSON.stringify(excerpt)}`;
-      if (event.excerptTruncated) base.text += " excerpt_truncated=true";
-    }
   } else {
     const code = truncateUtf8(
       event.code ?? record.capture?.diagnostics?.[0]?.code ?? "capture",
@@ -1697,11 +1700,6 @@ export function toProcessEvent(
     );
     base.code = sanitizeInline(code);
     base.stream = event.stream;
-    if (event.excerpt) {
-      base.text += ` excerpt=${JSON.stringify(
-        truncateUtf8(sanitizeInline(event.excerpt), 1024, "…[truncated]"),
-      )}`;
-    }
   }
   if (
     typeof event.suppressedCount === "number" &&

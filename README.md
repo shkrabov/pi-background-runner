@@ -24,7 +24,7 @@ For automatic discovery, place the whole tree in `~/.pi/agent/extensions/pi-proc
 - `process_unwatch({ids})`: mute pending and future wakes without signalling any process. Logs, wait and inspect remain available; already dispatched messages cannot be recalled.
 - `process_stop`: verified owned process-group TERM → bounded grace → KILL → cleanup verification, including children surviving shell exit. Retires that job's pending wakes; stop itself is quiet.
 
-Results distinguish the job's state from the wait outcome. A wait timeout or abort leaves accepted jobs running. A failed/timed-out/unknown terminal returned by a wait gets at most 20 lines per job and 4 KiB per call (stderr first, stdout fallback). `tail_lines:0` disables the preview. Full stdout/stderr always stay in the paths returned; no automatic notification includes a log tail.
+Results distinguish the job's state from the wait outcome. A wait timeout or abort leaves accepted jobs running. Successful exits report status and exit code. Pattern events identify the configured literal, not surrounding output. Failed, timed-out or unknown jobs can include the last five stderr lines (never a stdout fallback) in a notification or wait result. Set `tail_lines:0` at launch to disable automatic previews for that job, or on a wait to suppress its preview. Request more with a positive `tail_lines`. Output is not redacted: stderr, requested log tails, commands and paths may enter Pi history and the model provider's context.
 
 ```text
 process · start  Dev server

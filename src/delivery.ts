@@ -979,7 +979,9 @@ class BoundedDeliveryModule implements DeliveryModule {
     for (const event of candidates) {
       let line: string;
       try {
-        line = renderEventLine(event, this.config.maxBatchBytes);
+        const stderr = event.terminal ? this.config.port.failurePreview?.(event) : undefined;
+        const display = stderr ? { ...event, text: event.text + " stderr=" + JSON.stringify(stderr) } : event;
+        line = renderEventLine(display, this.config.maxBatchBytes);
       } catch (error) {
         // record() already refused an oversize event; if it reaches planning,
         // skip rather than cut its paths and let a later operation retire it.

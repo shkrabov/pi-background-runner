@@ -350,7 +350,8 @@ export interface PreviewResult {
 function readTailBuffer(file: string, maxBytes: number): { buf: Buffer; truncated: boolean } {
   let fd: number | undefined;
   try {
-    fd = fs.openSync(file, 'r');
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    if (!fs.fstatSync(fd).isFile()) return { buf: Buffer.alloc(0), truncated: true };
     const size = fs.fstatSync(fd).size;
     if (size === 0) return { buf: Buffer.alloc(0), truncated: false };
     const readLen = Math.min(size, maxBytes);

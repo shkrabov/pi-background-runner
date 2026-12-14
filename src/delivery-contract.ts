@@ -77,6 +77,8 @@ export interface DeliveryBatch {
 export interface DeliveryPort {
   /** Fresh snapshot only; never retain a ctx across disposal/reload. */
   snapshot(): HostSnapshot;
+  /** Read only when composing a notification, never persist output in event rows. */
+  failurePreview?(event: ProcessEvent): string;
   /** Extension API returns void: successful return is NOT an acceptance receipt.
    * Always custom messages, always deliverAs: followUp, never steering.
    * No await between final snapshot guard and this synchronous enqueue/start call.

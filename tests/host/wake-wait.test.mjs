@@ -44,6 +44,23 @@ async function terminal(job) {
 }
 async function settle(h) { await h.idle(); await delay(350); await h.idle(); }
 
+test('SDK: notifications show only failure stderr unless launch opts out', {timeout:20000}, async t=>{
+  const h=await fixture(t);
+  for (const [label,exit,options] of [['success',0,{}],['failure',7,{}],['quiet',7,{tail_lines:0}]]) {
+    const job=await gated(h,label,`echo READY-private; echo from-stderr >&2; exit ${exit}`,{patterns:['READY'],...options});
+    await job.release(); await terminal(job.job);
+    await eventually(()=>noticesFor(h,job.job.id).length>0);
+    await settle(h);
+    const message=noticesFor(h,job.job.id).map(textParts).join(' ');
+    assert.match(message,/READY/);
+    assert.doesNotMatch(message,/private/);
+    assert.equal(message.includes('from-stderr'),label==='failure');
+    const wait=await invoke(h,'process_wait',{ids:[job.job.id]});
+    assert.equal(textParts(wait).includes('from-stderr'),label==='failure');
+    assert.doesNotMatch(JSON.stringify(wait.details.events),/READY-private/);
+  }
+});
+
 test('SDK: unwatch from codemode keeps process alive, mutes pending and future events', {timeout:20000}, async t=>{
   const h=await fixture(t,{codemode:true}); const a=await gated(h,'mute-running'); const b=await gated(h,'mute-ended');
   const hold=h.provider.plan({hold:true,content:[call('codemode',{code:`text(await tools.process_unwatch({ids:${JSON.stringify([a.job.id,b.job.id])}}))`},'mute-both')]});
@@ -85,7 +102,10 @@ test('SDK: bounded Ready, exit before/with Ready, timeout and wait auto-tail', {
   const result=long.result(); assert.equal(result.details.wait.outcome,'terminal');
   assert.deepEqual(result.details.wait.satisfiedIds,[a.job.id,b.job.id]);
   assert(result.details.previews[a.job.id].stderr.includes('EEE'));
-  assert(result.details.previews[b.job.id].stdout.includes('stdout-fallback'));
+  assert.equal(result.details.previews[b.job.id],undefined);
+  assert.doesNotMatch(textParts(result),/stdout-fallback/);
+  const explicit=await invoke(h,'process_wait',{ids:[b.job.id],tail_lines:2});
+  assert.match(explicit.details.previews[b.job.id].stdout,/stdout-fallback/);
   assert(Object.values(result.details.previews).reduce((n,p)=>n+Buffer.byteLength(p.stdout)+Buffer.byteLength(p.stderr),0)<=4096);
   const zero=await invoke(h,'process_wait',{ids:[a.job.id],tail_lines:0,wait_ms:1});
   assert.equal(zero.details.previews,undefined);

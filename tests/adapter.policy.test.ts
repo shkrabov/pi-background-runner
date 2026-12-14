@@ -444,7 +444,8 @@ test('start creates a private job dir, maps events with ownership and logs paths
   assert.equal(event.owner.rootToolCallId, 'call-1');
   assert.ok(path.isAbsolute(event.stdoutPath));
   assert.ok(path.isAbsolute(event.stderrPath));
-  assert.match(event.text, /READY/);
+  assert.equal(event.pattern, 'READY');
+  assert.equal(event.text, '', 'do not expose the surrounding matched line');
   assert.equal(event.stream, 'stdout');
   assert.equal(event.coalesceKey, undefined, 'one-shot patterns are not repeat-coalesced');
   // Busy host: nothing was dispatched while the tool call was running.
