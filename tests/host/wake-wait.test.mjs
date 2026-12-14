@@ -61,6 +61,30 @@ test('SDK: notifications show only failure stderr unless launch opts out', {time
   }
 });
 
+for (const kind of ['disabled','extension','sdk']) test(`SDK: block launch when Bash is ${kind}`, async t=>{
+  const bash={name:'bash',label:'mock',description:'mock',parameters:{type:'object',properties:{}},execute:async()=>({content:[],details:{}})};
+  const h=await fixture(t,kind==='disabled'?{settings:{defaultTools:[]}}:
+    kind==='sdk'?{customTools:[bash]}:{extensions:[pi=>pi.registerTool(bash)]});
+  for(let i=0;i<2;i++){
+    const attempt=issue(h,'process_start',{command:'touch unexpected'});
+    await attempt.run;
+    assert.equal(attempt.result().details.error.code,'bash_unavailable');
+    assert.match(textParts(attempt.result()),/No command was started/);
+  }
+  await assert.rejects(readFile(path.join(h.cwd,'unexpected')),{code:'ENOENT'});
+});
+
+test('SDK: disabling Bash preserves control of existing jobs', async t=>{
+  const h=await fixture(t);
+  const a=await gated(h,'running');
+  h.controls.pi.setActiveTools(h.controls.pi.getActiveTools().filter(name=>name!=='bash'));
+  const attempt=issue(h,'process_start',{command:'true'});
+  await attempt.run;
+  assert.equal(attempt.result().details.error.code,'bash_unavailable');
+  const stop=await invoke(h,'process_stop',{id:a.job.id});
+  assert.equal(stop.details.job.cleanupStatus,'complete');
+});
+
 test('SDK: unwatch from codemode keeps process alive, mutes pending and future events', {timeout:20000}, async t=>{
   const h=await fixture(t,{codemode:true}); const a=await gated(h,'mute-running'); const b=await gated(h,'mute-ended');
   const hold=h.provider.plan({hold:true,content:[call('codemode',{code:`text(await tools.process_unwatch({ids:${JSON.stringify([a.job.id,b.job.id])}}))`},'mute-both')]});

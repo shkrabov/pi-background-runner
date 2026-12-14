@@ -6,7 +6,7 @@ Use foreground bash for quick commands or immediate dependencies. Use these tool
 
 ## Installation
 
-Use Linux with a readable, unrestricted procfs mounted at `/proc` in Pi's PID namespace, /bin/bash, GNU coreutils and Pi with Node.js 22.19 or newer. The tested host is Pi SDK 1.8.0. Jobs run with your permissions and inherited environment; this extension is not a sandbox.
+Use Linux with a readable, unrestricted procfs mounted at `/proc` in Pi's PID namespace, /bin/bash, GNU coreutils and Pi with Node.js 22.19 or newer. The tested host is Pi SDK 1.8.0. New jobs require Pi's active built-in Bash tool. Disabling or replacing it blocks new launches, not stops. This source check does not apply third-party Bash hooks or shell prefixes to process_start. Jobs run with your permissions and inherited environment; this extension is not a sandbox.
 
 For one session, unpack the source tree outside Pi's extension directories and run this from its root:
 

@@ -309,6 +309,8 @@ async function makeEnv(
   let runtimeCount = 0;
   let jobCount = 0;
   const pi = {
+    getActiveTools: () => ['bash'],
+    getAllTools: () => [{ name: 'bash', sourceInfo: { source: 'builtin', path: 'builtin:bash' } }],
     registerTool() {},
     on() {
       return () => undefined;

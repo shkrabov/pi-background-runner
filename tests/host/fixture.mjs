@@ -133,7 +133,7 @@ export async function createHostFixture({loadProduction=true,codemode=false,exte
   assert(!existsSync(path.join(agentDir,'process-jobs')),'factory discovery creates no process state');
   const sessionManager=SessionManager.create(cwd,path.join(agentDir,'sessions'));
   const {session}=await createAgentSession({cwd,agentDir,modelRuntime,model,thinkingLevel:'off',resourceLoader,customTools,
-    settingsManager:SettingsManager.inMemory({defaultTools:codemode?['+codemode']:[],compaction:{enabled:false,keepRecentTokens:10,reserveTokens:100},retry:{enabled:false},...settings}),sessionManager});
+    settingsManager:SettingsManager.inMemory({defaultTools:codemode?['+codemode']:['bash'],compaction:{enabled:false,keepRecentTokens:10,reserveTokens:100},retry:{enabled:false},...settings}),sessionManager});
   const sends=[];
   const originalSend=session.sendCustomMessage.bind(session);
   session.sendCustomMessage=(message,options)=>{

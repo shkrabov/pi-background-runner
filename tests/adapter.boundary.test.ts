@@ -199,6 +199,8 @@ async function makeEnv(t: { after(fn: () => Promise<void> | void): void }): Prom
   const sent: Environment['sent'] = [];
   const errors: unknown[] = [];
   const pi = {
+    getActiveTools: () => ['bash'],
+    getAllTools: () => [{ name: 'bash', sourceInfo: { source: 'builtin', path: 'builtin:bash' } }],
     registerTool() {},
     on() {
       return () => undefined;
