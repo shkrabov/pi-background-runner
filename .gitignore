@@ -1,0 +1,5 @@
+node_modules/
+.pi/
+coverage/
+.tmp/
+*.log

@@ -1,0 +1,30 @@
+{
+  "name": "pi-processes-local",
+  "version": "0.2.0",
+  "private": true,
+  "author": "Pi Processes contributors",
+  "engines": { "node": ">=22.19.0" },
+  "type": "module",
+  "description": "Explicit session-owned background processes with full file logs and bounded event delivery for Pi",
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "scripts": {
+    "setup": "npm ci --ignore-scripts --legacy-peer-deps && node scripts/link-host.mjs",
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "test:host": "bash tests/host/run.sh"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-tui": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.19",
+    "typescript": "5.9.3"
+  }
+}

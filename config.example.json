@@ -1,0 +1,5 @@
+{
+  "maxRunning": 16,
+  "retentionDays": 7,
+  "maxStorageBytes": 1073741824
+}
