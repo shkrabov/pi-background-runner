@@ -103,7 +103,10 @@ function makeFakeManager(order: string[]): { state: FakeManagerState; factory: M
     state.options = options;
     const manager: ProcessManager = {
       async start(request, hooks) {
-        if (state.startError) throw state.startError;
+        if (state.startError) {
+          if ((state.startError as {code?: string}).code === 'cleanup_unverified') state.starts.push({ request, hooks });
+          throw state.startError;
+        }
         const record = makeRecord(options, request);
         state.starts.push({ request, hooks });
         return record;
@@ -379,6 +382,19 @@ function patternEvent(record: JobRecord, text = 'READY'): JobEvent {
 }
 
 // ------------------------------------------------------------------ tests
+
+test('an unverified cancellation returns a stoppable ID rather than dropping ownership', async t => {
+  const env = await makeEnv(t);
+  const { ctx } = makeCtx();
+  env.host.sessionStart({ reason: 'startup' }, ctx);
+  env.manager.startError = Object.assign(new Error('job-1 may still be running'), {code:'cleanup_unverified'});
+  const start = await env.host.start({command:'sleep 6'}, callInfo(ctx));
+  assert.equal(start.ok, false);
+  assert.equal(start.job?.id, 'job-1');
+  const stop = await env.host.stop({id:start.job!.id}, callInfo(ctx));
+  assert.equal(stop.ok, true);
+  assert.deepEqual(env.manager.stops, ['job-1']);
+});
 
 test('start creates a private job dir, maps events with ownership and logs paths', async (t) => {
   const env = await makeEnv(t);

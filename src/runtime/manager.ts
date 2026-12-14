@@ -409,18 +409,31 @@ class RuntimeManager implements ProcessManager {
         });
         job.record.cleanup = evidence;
         if (!cleanupIsClean(evidence)) {
+          // The caller lost the launch race, not ownership. Keep draining,
+          // keep the watchdog entry and allow stop(id) to retry verification.
+          job.accepted = true;
+          job.pendingCause = 'stop';
+          job.record.state = 'unknown';
+          job.record.control = { available: false, reason: 'Unverified launch cleanup; retry stop by job ID' };
+          job.record.capture = job.capture.health();
+          this.persistMeta(job);
+          if (job.leaderExit) void this.finalize(job, 'stop');
           throw new RuntimeError('cleanup_unverified',
-            'Launch cancelled but process-group cleanup could not be verified; the command may still be running',
+            `Launch cancelled; ${job.record.id} may still be running. Retry process_stop with this ID.`,
             { jobId: job.record.id, pgid });
         }
       }
     } finally {
       try {
-        job.capture.destroyStreams();
-        job.capture.close();
+        if (!job.accepted) {
+          job.capture.destroyStreams();
+          job.capture.close();
+        }
       } catch {}
-      this.records.delete(job.record.id);
-      removeStartArtifacts(job.paths);
+      if (!job.accepted) {
+        this.records.delete(job.record.id);
+        removeStartArtifacts(job.paths);
+      }
       this.updateWatchdog();
       job.resolveStartup();
     }
@@ -843,6 +856,14 @@ class RuntimeManager implements ProcessManager {
     if (job.terminal) {
       if (cleanupIsClean(job.record.cleanup)) return cloneRecord(job.record);
       const evidence = await this.getCleanup(job, true);
+      if (cleanupIsClean(evidence) && job.record.state === 'unknown') {
+        job.record.state = 'stopped';
+        job.record.cause = 'stop';
+        job.record.endedAt = Date.now();
+        job.record.exitCode = job.leaderExit?.code ?? null;
+        job.record.signal = job.leaderExit?.signal ?? null;
+        this.safeCall(job, () => job.hooks.onTerminal?.(cloneRecord(job.record)));
+      }
       job.record.cleanup = evidence;
       this.persistMeta(job);
       this.updateWatchdog();

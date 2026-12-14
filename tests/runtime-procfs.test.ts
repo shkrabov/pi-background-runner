@@ -82,6 +82,7 @@ for (const fault of ['none', 'missing', 'omitted', 'denied', 'after-term']) {
         assert.equal(readStat(pid)?.pgid, pid);
         const retry = await h.manager.stop(job.id);
         assert.equal(retry.cleanup.status, 'complete');
+        assert.equal(retry.state, 'stopped');
         assert.equal(retry.control.available, true);
       }
       await sleep(20);
@@ -94,6 +95,33 @@ for (const fault of ['none', 'missing', 'omitted', 'denied', 'after-term']) {
     }
   });
 }
+
+test('aborted launch retains the ID and control when rollback cannot verify the group', async t => {
+  const h = createHarness({ watchdog: true });
+  const ac = new AbortController();
+  const id = 'rollback-job';
+  try {
+    const start = h.manager.start({
+      id, cwd: h.root, jobDir: h.jobDir(id), command: 'exec sleep 6',
+    }, captureHooks().hooks(ac.signal));
+    t.mock.method(fs, 'readdirSync', () => { throw Error('procfs lost'); });
+    ac.abort();
+    await assert.rejects(start, { code: 'cleanup_unverified', message: /rollback-job.*process_stop/ });
+    const [job] = await h.manager.inspect(id);
+    assert.equal(job.state, 'unknown');
+    assert.equal(job.cleanup.status, 'unknown');
+    assert(fs.existsSync(job.logs.stdout));
+    assert(fs.readFileSync(h.runtimeDir + '/watchdog.registry','utf8').includes(job.pgid + '|'));
+    t.mock.restoreAll();
+    const stopped = await h.manager.stop(id);
+    assert.equal(stopped.state, 'stopped');
+    assert.equal(stopped.cleanup.status, 'complete');
+    assert.deepEqual(scanGroup(job.pgid!).live, []);
+  } finally {
+    t.mock.restoreAll();
+    await h.dispose();
+  }
+});
 
 test('watchdog can load the verifier under node_modules and refuses a foreign group', async () => {
   const h = createHarness();

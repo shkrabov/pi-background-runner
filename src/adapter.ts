@@ -509,6 +509,14 @@ class ProcessHostImpl implements ProcessHost {
           ...(call.signal === undefined ? {} : { signal: call.signal }),
         });
       } catch (error) {
+        if (errorCode(error) === "cleanup_unverified") {
+          session.stopping.add(id);
+          session.notifyModes.set(id, "off");
+          const [retained] = await manager.inspect(id);
+          if (retained) session.records.set(id, retained);
+          this.warn(session, errorMessage(error));
+          return this.failure("start", error, retained && this.toView(session, retained, { historical: false, pending: 0 }));
+        }
         session.owners.delete(id);
         session.notifyModes.delete(id);
         session.policies.delete(id);
@@ -803,7 +811,8 @@ class ProcessHostImpl implements ProcessHost {
       const { id } = validateStopInput(input);
       const record = session.records.get(id);
       const manager = session.manager;
-      if (!record || !manager || !existsSync(session.jobDirs.get(id) ?? path.dirname(record.logs.stdout))) {
+      if (!record || !manager || (!existsSync(session.jobDirs.get(id) ?? path.dirname(record.logs.stdout)) &&
+          terminalState(record.state) && ["complete", "not_needed"].includes(record.cleanup.status))) {
         return this.failure(
           "stop",
           new AdapterError(`job ${id} is not a controllable job of this runtime; historical and foreign records stay read-only`, "not_owned"),
