@@ -16,23 +16,10 @@ Background Runner puts those pieces together in five tools and leaves Pi’s bui
 
 ## Try it
 
-You need Linux with `/proc`, Bash, GNU coreutils, Node.js 22.19+, and Pi’s built-in Bash tool enabled. No configuration is required.
+Already using Pi on Linux? On a standard setup, there’s nothing else to install or configure.
 
-From the project you want to work on, point Pi at the **root of your local copy** of this extension. Replace the example path with the actual directory.
+**Before release:** from the root of this checkout, run `pi -e .` to try it for one session or `pi install .` to keep it enabled.
 
-For one session:
-
-```sh
-pi -e /path/to/pi-background-runner
-```
-
-To keep it enabled across projects:
-
-```sh
-pi install /path/to/pi-background-runner
-```
-
-Pi loads the local directory in place, so keep it where it is. Use one installation method at a time.
 
 ## How it works
 
@@ -108,6 +95,8 @@ All settings are optional. Use positive integers. Invalid settings or unknown ke
 <details>
 <summary><strong>Good to know</strong></summary>
 
+**Compatibility.** Linux with `/proc`, Bash, GNU coreutils, and Node.js 22.19+. Minimal containers may lack these tools or restrict access to the process table.
+
 **Sessions and cleanup.** Jobs belong to the Pi session that started them. Reloading, switching sessions, or quitting Pi requests cleanup. If Pi reports `cleanup=unknown`, the command may still be running. Restore access to `/proc` and retry `process_stop` with the same job ID before leaving the session. Processes that detach into a different session may escape cleanup.
 
 **Notifications and model usage.** A notification can trigger another model turn and incur provider charges. By default, Pi wakes on exit and, if you supplied patterns, on a match. Ask Pi to notify you only on failure, or to run quietly. Muting notifications does not stop the command.
@@ -118,6 +107,6 @@ All settings are optional. Use positive integers. Invalid settings or unknown ke
 
 **Storage.** Pi checks usage periodically, so the budget can be exceeded temporarily. Under pressure it removes eligible completed jobs first. If space is still tight, it pauses log recording and reports the gap. The command keeps running and pattern matching continues. Recording resumes automatically when space is available. Output produced during the pause cannot be recovered.
 
-**Removal.** Stop running jobs and verify cleanup first. For a one-session trial, quit Pi. For a local installation, run `pi remove /path/to/pi-background-runner` with the path you installed. Removing the extension leaves its settings and logs behind. Once all sessions are closed and no jobs remain, you can delete `processes-local.json` and `process-jobs/` from the agent directory if you no longer need them. This does not erase Pi transcripts or provider history.
+**Removal.** Stop running jobs and verify cleanup first. For a one-session trial, quit Pi. For a local installation, run `pi remove .` from the same directory you installed from. Removing the extension leaves its settings and logs behind. Once all sessions are closed and no jobs remain, you can delete `processes-local.json` and `process-jobs/` from the agent directory if you no longer need them. This does not erase Pi transcripts or provider history.
 
 </details>
