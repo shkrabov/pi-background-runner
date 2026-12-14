@@ -18,8 +18,17 @@ Background Runner puts those pieces together in five tools and leaves Pi’s bui
 
 Already using Pi on Linux? On a standard setup, there’s nothing else to install or configure.
 
-**Before release:** from the root of this checkout, run `pi -e .` to try it for one session or `pi install .` to keep it enabled.
+Try it for one session:
 
+```sh
+pi -e git:github.com/shkrabov/pi-background-runner
+```
+
+Install it across projects:
+
+```sh
+pi install git:github.com/shkrabov/pi-background-runner
+```
 
 ## How it works
 
@@ -107,6 +116,6 @@ All settings are optional. Use positive integers. Invalid settings or unknown ke
 
 **Storage.** Pi checks usage periodically, so the budget can be exceeded temporarily. Under pressure it removes eligible completed jobs first. If space is still tight, it pauses log recording and reports the gap. The command keeps running and pattern matching continues. Recording resumes automatically when space is available. Output produced during the pause cannot be recovered.
 
-**Removal.** Stop running jobs and verify cleanup first. For a one-session trial, quit Pi. For a local installation, run `pi remove .` from the same directory you installed from. Removing the extension leaves its settings and logs behind. Once all sessions are closed and no jobs remain, you can delete `processes-local.json` and `process-jobs/` from the agent directory if you no longer need them. This does not erase Pi transcripts or provider history.
+**Removal.** Stop running jobs and verify cleanup first. For a one-session trial, quit Pi. For the GitHub installation, run `pi remove git:github.com/shkrabov/pi-background-runner`. Removing the extension leaves its settings and logs behind. Once all sessions are closed and no jobs remain, you can delete `processes-local.json` and `process-jobs/` from the agent directory if you no longer need them. This does not erase Pi transcripts or provider history.
 
 </details>

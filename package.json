@@ -1,11 +1,15 @@
 {
-  "name": "pi-processes-local",
+  "name": "pi-background-runner",
   "version": "0.2.0",
-  "private": true,
-  "author": "Pi Processes contributors",
+  "author": "shkrabov",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/shkrabov/pi-background-runner.git" },
+  "keywords": ["pi-package", "pi-extension", "background-processes", "linux"],
+  "files": ["src", "config.example.json"],
+  "publishConfig": { "access": "public" },
   "engines": { "node": ">=22.19.0" },
   "type": "module",
-  "description": "Explicit session-owned background processes with full file logs and bounded event delivery for Pi",
+  "description": "Run commands in the background while Pi keeps working. Notify the agent on output matches, failure, or exit.",
   "pi": {
     "extensions": [
       "./src/index.ts"
