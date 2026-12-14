@@ -29,6 +29,17 @@ export async function retainJobs(root: string, config: ProcessConfig, now = Date
     let total = await bytes(root);
     const candidates: Candidate[] = [];
     for (const session of await directories(root)) for (const runtime of await directories(session)) {
+      if (path.basename(runtime) === 'index') continue;
+      // Freeze eligibility before enumerating delivery rows. A job that
+      // settles during this scan may have just appended a pending wake.
+      const settledDirs: string[] = [];
+      for (const dir of await directories(runtime)) {
+        if (path.basename(dir) === 'delivery') continue;
+        try {
+          if ((await lstat(path.join(dir, 'settled.json'))).isFile()) settledDirs.push(dir);
+        } catch { /* Missing or uncertain fence: keep the job. */ }
+      }
+      if (!settledDirs.length) continue;
       const delivery = path.join(runtime, 'delivery');
       const related = new Map<string, string[]>();
       const pending = new Set<string>();
@@ -45,7 +56,7 @@ export async function retainJobs(root: string, config: ProcessConfig, now = Date
           if (row.event.notify !== 'off' && !row.evidence.accepted && !row.evidence.retired) pending.add(id);
         } catch { deliveryKnown = false; }
       }
-      for (const dir of await directories(runtime)) {
+      for (const dir of settledDirs) {
         if (path.basename(dir) === 'delivery') continue;
         const size = await bytes(dir);
         try {
@@ -53,8 +64,15 @@ export async function retainJobs(root: string, config: ProcessConfig, now = Date
           // This fence is written only after final capture and durable outbox recording.
           const settled = JSON.parse(await readFile(path.join(dir, 'settled.json'), 'utf8'));
           const id = path.basename(dir).replace(/\.expired$/, '');
-          if (meta.id !== id || settled.id !== id || !TERMINAL.has(meta.state) || !Number.isFinite(meta.endedAt) || !['complete', 'not_needed'].includes(meta.cleanup?.status) || !deliveryKnown || pending.has(id)) continue;
+          if (meta.sessionId !== path.basename(session) || meta.runtimeId !== path.basename(runtime) ||
+              meta.id !== id || settled.id !== id || !TERMINAL.has(meta.state) || !Number.isFinite(meta.endedAt) || !['complete', 'not_needed'].includes(meta.cleanup?.status) || !deliveryKnown || pending.has(id)) continue;
           const files = [...(related.get(id) ?? []), path.join(delivery, `job-${id}.index`)];
+          const indexDir = path.join(session, 'index');
+          const index = path.join(indexDir, id + '.json');
+          try {
+            if ((await lstat(indexDir)).isDirectory() && (await lstat(index)).isFile() &&
+                JSON.parse(await readFile(index, 'utf8')).runtimeId === meta.runtimeId) files.push(index);
+          } catch { /* Never delete a missing or unverified lookup. */ }
           let relatedSize = 0;
           for (const file of files) { try { relatedSize += (await lstat(file)).size; } catch {} }
           candidates.push({ dir, ended: meta.endedAt, size: size + relatedSize, related: files });

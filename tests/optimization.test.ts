@@ -121,6 +121,21 @@ test('retention age OR quota: whole bundles, pending/uncertain/unknown/live prot
   assert.match((await retainJobs(root, DEFAULT_CONFIG, now)).warning!, /busy or stale/);
 });
 
+test('retention drops only matching indexes for safely settled jobs', async t => {
+  const root = await temp(t), now = Date.now(), old = now - 8 * 86400000;
+  const index = path.join(root, 's', 'index');
+  await mkdir(index, {recursive:true});
+  for (const id of ['expired-job','foreign-index','running','uncertain','other-runtime']) {
+    await bundle(root,id,old,id==='running'?{state:'running'}:id==='uncertain'?{cleanup:{status:'unknown'}}:
+      id==='other-runtime'?{runtimeId:'wrong'}:{});
+    await writeFile(path.join(index,id+'.json'),JSON.stringify({runtimeId:id==='foreign-index'?'rt2':'rt'}));
+  }
+  assert.equal((await retainJobs(root,DEFAULT_CONFIG,now)).deleted,2);
+  await assert.rejects(readFile(path.join(index,'expired-job.json')), /ENOENT/);
+  for (const id of ['foreign-index','running','uncertain','other-runtime']) assert.ok(await readFile(path.join(index,id+'.json')));
+  assert.equal((await retainJobs(root,DEFAULT_CONFIG,now)).deleted,0);
+});
+
 test('quota uses oldest eligible first; expiry recovery is idempotent; corrupt delivery fails closed', async (t) => {
   const root = await temp(t), now = Date.now();
   const older = await bundle(root, 'older', now - 1000), younger = await bundle(root, 'younger', now);

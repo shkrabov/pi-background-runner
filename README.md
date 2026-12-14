@@ -108,6 +108,10 @@ Independent events can reach the agent even during a notification-triggered turn
 
 Hot delivery uses an active index/cache, not a readdir/parse of all history at each record/boundary. Accepted/retired files stay on disk until retention; per-job evidence is an explicit direct lookup. A cold runtime never replays old delivery or adopts PID authority. A legacy outbox without an active index has one compatibility scan, not repeated boundary scans. Retention intentionally scans storage at its infrequent sweep boundary.
 
+## Removal
+
+Stop owned jobs and verify cleanup before removing the extension. Resolve unknown cleanup in the original runtime first. For a one-session load, quit Pi; for discovery, remove only this extension's directory after exiting Pi. Uninstalling does not erase logs or session history. With all Pi sessions closed and no jobs left, review the process-jobs directory under the agent directory and remove it only if you intend to discard all sessions' process archives. The optional processes-local.json settings file is separate. Pi transcripts and provider-side history are not deleted by log retention.
+
 ## Development
 
 ```sh
