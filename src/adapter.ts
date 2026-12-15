@@ -414,23 +414,16 @@ class ProcessHostImpl implements ProcessHost {
 
   // ---------------------------------------------------------- public tools
 
-  private requireBuiltinBash(session: SessionRuntime): void {
-    const pi = this.options.pi;
+  private requireActiveBash(session: SessionRuntime): void {
     let reason = "Pi could not verify the active Bash tool";
     try {
-      if (!pi.getActiveTools().includes("bash")) {
-        reason = "Bash is disabled in Pi";
-      } else {
-        const bash = pi.getAllTools().filter(tool => tool.name === "bash");
-        const source = bash.length === 1 ? bash[0].sourceInfo : undefined;
-        if (source?.source === "builtin" && source.path === "builtin:bash") {
-          session.bashWarning = undefined;
-          return;
-        }
-        reason = "Bash is replaced or its built-in origin cannot be verified";
+      if (this.options.pi.getActiveTools().includes("bash")) {
+        session.bashWarning = undefined;
+        return;
       }
+      reason = "Bash is disabled in Pi";
     } catch { /* Missing host metadata is not evidence of permission. */ }
-    const message = reason + "; process_start requires Pi's active built-in Bash. No command was started.";
+    const message = reason + "; process_start requires an active Bash tool. No command was started.";
     if (session.bashWarning !== message && session.ctx?.hasUI) {
       session.bashWarning = message;
       try { session.ctx.ui.notify(message, "warning"); } catch { /* Tool error still reaches the caller. */ }
@@ -441,7 +434,7 @@ class ProcessHostImpl implements ProcessHost {
   async start(input: StartInput, call: ToolCallInfo): Promise<ProcessResult> {
     try {
       const session = this.requireSession(call.ctx);
-      this.requireBuiltinBash(session);
+      this.requireActiveBash(session);
       const normalized = validateStartInput(input);
       const cwd =
         normalized.cwd === undefined ? call.ctx.cwd : path.resolve(call.ctx.cwd, normalized.cwd);
@@ -471,7 +464,7 @@ class ProcessHostImpl implements ProcessHost {
         throw new AdapterError("cancelled before spawn; nothing was launched", "cancelled");
       }
       // Tool selection can change while loading the runtime or creating the directory.
-      try { this.requireBuiltinBash(session); }
+      try { this.requireActiveBash(session); }
       catch (error) {
         await rm(jobDir, { recursive: true, force: true }).catch(() => undefined);
         throw error;
@@ -1202,7 +1195,7 @@ class ProcessHostImpl implements ProcessHost {
         runtimeId: session.runtimeId,
         runtimeDir: session.runtimeDir,
         maxRunning: this.getConfig().maxRunning,
-        verifyLaunch: () => this.requireBuiltinBash(session),
+        verifyLaunch: () => this.requireActiveBash(session),
         storagePressure: () => storagePressure(path.join(this.options.stateRoot, "process-jobs"), this.getConfig()),
         onStorageChange: (record, reason) => {
           if (session.disposed) return;

@@ -110,7 +110,7 @@ All settings are optional. Use positive integers. Invalid settings or unknown ke
 
 **Notifications and model usage.** A notification can trigger another model turn and incur provider charges. By default, Pi wakes on exit and, if you supplied patterns, on a match. Ask Pi to notify you only on failure, or to run quietly. Muting notifications does not stop the command.
 
-**Permissions.** Commands run locally via `/bin/bash -c` with Pi’s permissions and inherited environment. Disabling or replacing Pi’s built-in Bash blocks new launches. Bash-specific permission hooks and shell prefixes do not automatically apply to `process_start`. If you rely on them, review your rules before enabling this extension.
+**Permissions.** Commands run locally via `/bin/bash -c` with Pi’s permissions and inherited environment. Disabling Pi’s `bash` tool blocks new launches. An active replacement is allowed, but jobs still run locally, not through the replacement’s sandbox or remote executor. Bash-specific permission hooks and shell prefixes do not automatically apply to `process_start`. If you rely on them, review your rules before enabling this extension.
 
 **Privacy.** Commands and output can contain secrets. Logs are stored locally under `~/.pi/agent/process-jobs/` (or `$PI_CODING_AGENT_DIR/process-jobs/`). Failure excerpts and output the agent requests can enter the conversation and reach your model provider. A pattern notification identifies the match without including surrounding output.
 

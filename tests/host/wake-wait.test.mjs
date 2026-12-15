@@ -61,10 +61,18 @@ test('SDK: notifications show only failure stderr unless launch opts out', {time
   }
 });
 
-for (const kind of ['disabled','extension','sdk']) test(`SDK: block launch when Bash is ${kind}`, async t=>{
+for (const kind of ['extension','sdk']) test(`SDK: allow an active Bash registered by ${kind}`, async t=>{
   const bash={name:'bash',label:'mock',description:'mock',parameters:{type:'object',properties:{}},execute:async()=>({content:[],details:{}})};
-  const h=await fixture(t,kind==='disabled'?{settings:{defaultTools:[]}}:
-    kind==='sdk'?{customTools:[bash]}:{extensions:[pi=>pi.registerTool(bash)]});
+  const h=await fixture(t,kind==='sdk'?{customTools:[bash]}:{extensions:[pi=>pi.registerTool(bash)]});
+  assert(h.controls.pi.getActiveTools().includes('bash'));
+  assert.notEqual(h.controls.pi.getAllTools().find(tool=>tool.name==='bash').sourceInfo.source,'builtin');
+  const result=await invoke(h,'process_start',{command:'printf runner-ok',wait_ms:2500,tail_lines:1,wake_on:[]});
+  assert.equal(result.details.job.exitCode,0);
+  assert.equal(result.details.previews[result.details.job.id].stdout.trim(),'runner-ok');
+});
+
+test('SDK: block launch when Bash is disabled', async t=>{
+  const h=await fixture(t,{settings:{defaultTools:[]}});
   for(let i=0;i<2;i++){
     const attempt=issue(h,'process_start',{command:'touch unexpected'});
     await attempt.run;

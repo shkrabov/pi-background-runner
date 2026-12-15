@@ -8,6 +8,7 @@ All five tools declare an output schema and return model-facing text plus struct
 
 ### `process_start`
 
+- New launches require an active `bash` tool, regardless of its registration source. `process_stop` remains available for owned jobs when `bash` is disabled. The runner does not delegate to a replacement Bash executor.
 - Required `command` runs as `/bin/bash -c` with inherited environment, session cwd unless overridden by `cwd`, and closed stdin. `label` is optional.
 - Require Linux procfs in the current PID namespace. Reject missing, restricted or unreadable process listings before spawn with `procfs_unavailable`. If process evidence is lost during startup rollback, report `cleanup_unverified`: a command may still be running. Preserve its ID, watchdog entry and stop authority for a verified retry in this runtime. After spawn acceptance the job belongs to the session, not the tool abort signal.
 - `deadline_ms`: optional positive wall-clock **job lifetime** from acceptance, independent of waiting. `wait_ms`: `0` by default (return on acceptance); positive values wait for any event or terminal using the `process_wait` rules below. `tail_lines` applies to the wait, not the spawn receipt.
